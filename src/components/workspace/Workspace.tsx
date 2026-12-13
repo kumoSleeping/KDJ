@@ -123,6 +123,7 @@ import {
   filteredCollectionItem,
   nextCollectionBatch,
   openedCollectionItem,
+  playlistFolderOf,
   restoredCollectionView,
   resolvedCollectionItem,
 } from "../../lib/searchCollections";
@@ -2088,8 +2089,9 @@ export function Workspace() {
     }
   }, [deliverResults, items, revealSearchPane, video]);
 
-  const chosenSources = useMemo(() => {
-    const picked: SongSource[] = [];
+  /** 勾选的来源，各带它所在歌单的子文件夹名（不是歌单就是空串）。 */
+  const chosenPicks = useMemo(() => {
+    const picked: { source: SongSource; folder: string }[] = [];
     const seen = new Set<string>();
     (items ?? []).forEach((item, index) => {
       for (const group of item.groups) {
@@ -2101,11 +2103,12 @@ export function Workspace() {
         const key = `${source.platform}:${source.key}`;
         if (seen.has(key)) continue;
         seen.add(key);
-        picked.push(source);
+        picked.push({ source, folder: playlistFolderOf(item) });
       }
     });
     return picked;
   }, [items, chosen, sourceIndex]);
+  const chosenSources = useMemo(() => chosenPicks.map((pick) => pick.source), [chosenPicks]);
   /** 勾选里有 B 站来源时，动作栏才需要「只下音频」开关。 */
   const chosenHasVideo = useMemo(
     () => chosenSources.some((source) => source.platform === "bilibili" || source.platform === "youtube"),
@@ -2113,18 +2116,25 @@ export function Workspace() {
   );
 
   const addToQueue = useCallback(async () => {
-    if (chosenSources.length === 0) return;
+    if (chosenPicks.length === 0) return;
     setQueueError("");
     try {
       // 不报"已加入 N 个任务"：右边那栏就是队列，任务当场排进去，
       // 而且勾选被清空、这条动作栏跟着收起来，做成了看得一清二楚
-      await enqueueMediaDownloads(chosenSources, {
-        quality: settings?.default_quality ?? null,
-        video: {
-          audioOnly: videoAudioOnly,
-          maxHeight: settings?.video_max_height ?? 1080,
-        },
-      });
+      // 贴了几个歌单一起勾时，每个歌单的歌各进各的文件夹。
+      for (const folder of new Set(chosenPicks.map((pick) => pick.folder))) {
+        await enqueueMediaDownloads(
+          chosenPicks.filter((pick) => pick.folder === folder).map((pick) => pick.source),
+          {
+            quality: settings?.default_quality ?? null,
+            video: {
+              audioOnly: videoAudioOnly,
+              maxHeight: settings?.video_max_height ?? 1080,
+            },
+            folder,
+          },
+        );
+      }
       setChosen(new Set());
       setSearchSelectionMode(false);
       setVideoAudioOnly(false);
@@ -2132,7 +2142,7 @@ export function Workspace() {
     } catch (error) {
       setQueueError(`加入队列失败：${errorText(error)}`);
     }
-  }, [chosenSources, settings?.default_quality, settings?.video_max_height, refreshStats, videoAudioOnly]);
+  }, [chosenPicks, settings?.default_quality, settings?.video_max_height, refreshStats, videoAudioOnly]);
 
   // 曲目表 / 搜索结果：Cmd/Ctrl + A · C · X · V（Option+V 强制移动）。
   useLibraryClipboard({
@@ -2169,6 +2179,7 @@ export function Workspace() {
             audioOnly: videoAudioOnly,
             maxHeight: settings?.video_max_height ?? 1080,
             },
+          folder: playlistFolderOf(item),
         });
         void refreshStats();
       } catch (error) {
@@ -2257,17 +2268,21 @@ export function Workspace() {
           ? preferred
           : group.sources.find((entry) => entry.platform !== "local");
       if (!source) return;
+      const item = (items ?? []).find((entry) =>
+        entry.groups.some((candidate) => candidate.group_id === group.group_id),
+      );
       setQueueError("");
       try {
         await enqueueMediaDownloads([source], {
           quality: settings?.default_quality ?? null,
+          folder: item ? playlistFolderOf(item) : "",
         });
         void refreshStats();
       } catch (error) {
         setQueueError(`加入队列失败：${errorText(error)}`);
       }
     },
-    [sourceIndex, settings?.default_quality, refreshStats],
+    [items, sourceIndex, settings?.default_quality, refreshStats],
   );
 
   // 主/副两级排序的三段式点击语义全在 store 里（cycleSort），

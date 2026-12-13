@@ -24,6 +24,7 @@ use serde_json::{json, Value};
 
 use crate::downloads::{
     enqueue_audio, enqueue_video, restart_inactive_tasks, retry_task, start_tasks, DownloadManager,
+    DownloadPlace,
 };
 use crate::error::{ApiError, ApiResult};
 use crate::state::{
@@ -3996,6 +3997,7 @@ pub(crate) fn enqueue_sources(
     }
     let dest_dir = normalize_dest_dir(&state, &payload.dest_dir)?;
     let follow_default_dir = payload.follow_default_dir;
+    let folder = payload.folder;
     let settings = state.config.to_settings();
     let quality = payload.quality.unwrap_or(settings.default_quality);
     let analyze = payload.analyze.unwrap_or(settings.auto_analyze);
@@ -4058,6 +4060,7 @@ pub(crate) fn enqueue_sources(
                             .unwrap_or(settings.video_transcode),
                     dest_dir: dest_dir.clone(),
                     follow_default_dir,
+                    folder: folder.clone(),
                     title: source.title.clone(),
                     artist: source.artist_text(),
                     cover: source.cover.clone(),
@@ -4071,8 +4074,11 @@ pub(crate) fn enqueue_sources(
                     source,
                     quality,
                     analyze,
-                    dest_dir.clone(),
-                    follow_default_dir,
+                    DownloadPlace {
+                        dest_dir: dest_dir.clone(),
+                        follow_default_dir,
+                        folder: folder.clone(),
+                    },
                     hold,
                 )
             }

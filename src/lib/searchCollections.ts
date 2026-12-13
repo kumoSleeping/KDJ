@@ -207,6 +207,11 @@ export function resolvedCollectionItem(
   };
 }
 
+/** 从这一项里下载的歌放进的歌单子文件夹名；不是歌单就是空串（留在下载文件夹里）。 */
+export function playlistFolderOf(item: IntakeItem): string {
+  return item.kind === "playlist" ? item.title.trim() : "";
+}
+
 export function isResolvedCollectionItem(item: IntakeItem): boolean {
   return (
     item.groups.length > 0 &&

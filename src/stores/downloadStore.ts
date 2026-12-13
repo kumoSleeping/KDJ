@@ -165,6 +165,7 @@ export interface DownloadStore {
       analyze?: boolean | null;
       dest_dir?: string;
       follow_default_dir?: boolean;
+      folder?: string;
     },
   ): Promise<DownloadTask[]>;
   cancel(taskId: string): Promise<void>;
@@ -240,6 +241,7 @@ export const useDownloadStore = create<DownloadStore>()((set, get) => ({
       analyze: options?.analyze ?? null,
       dest_dir: destDir || undefined,
       follow_default_dir: (destDir && options?.follow_default_dir) || undefined,
+      folder: options?.folder || undefined,
     };
     const platforms = [...new Set(sources.map(source => source.platform))].join(",");
     noteAction("download", `入队 ${sources.length} 首 ${platforms} 约 ${Math.ceil(JSON.stringify(body).length / 1024)} KB`);
@@ -263,6 +265,7 @@ export const useDownloadStore = create<DownloadStore>()((set, get) => ({
         artist: source.artists.join(", "),
         cover: source.cover,
         dest_dir: destDir || undefined,
+        folder: body.folder,
       });
     });
     // 旧后端可能不回 dest_dir；本地盖上，左表待下载行才能对上文件夹。

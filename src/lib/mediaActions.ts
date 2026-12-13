@@ -13,6 +13,8 @@ export interface EnqueueMediaOptions {
   analyze?: boolean | null;
   dest_dir?: string;
   follow_default_dir?: boolean;
+  /** 从歌单里下载时的歌单名；见 DownloadRequest.folder。 */
+  folder?: string;
   /** 默认 true。显式 false 只给恢复/后台维护用。 */
   revealQueue?: boolean;
   video?: {

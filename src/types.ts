@@ -396,6 +396,8 @@ export interface DownloadRequest {
   dest_dir?: string;
   /** dest_dir 只是当前默认下载文件夹的展开结果；开跑前随设置更新。 */
   follow_default_dir?: boolean;
+  /** 从歌单里下载时的歌单名：放进默认下载文件夹下以它命名的子文件夹。 */
+  folder?: string;
   /** 忽略全局自动下载，留在队列中等待显式开始。 */
   hold?: boolean;
 }
@@ -484,6 +486,8 @@ export interface VideoDownloadRequest {
   /** 下载完成后挪进这个曲库文件夹；空 = 默认视频目录。 */
   dest_dir?: string;
   follow_default_dir?: boolean;
+  /** 歌单名，同 DownloadRequest.folder。 */
+  folder?: string;
   /** 搜索结果展示信息：入队立刻用，刷新后仍能从任务列表还原。 */
   title?: string;
   artist?: string;

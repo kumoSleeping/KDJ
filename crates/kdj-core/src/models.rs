@@ -637,6 +637,10 @@ pub struct DownloadRequest {
     /// 任务开跑前用户改了默认文件夹，就跟着新设置走，而不是钉在旧目录。
     #[serde(default)]
     pub follow_default_dir: bool,
+    /// 从歌单里下载时的歌单名：成品放进默认下载文件夹下以它命名的子文件夹。
+    /// 只在 `dest_dir` 为空时生效。
+    #[serde(default)]
+    pub folder: String,
     /// 任务级暂停：true 时忽略全局“自动下载”，等待显式 start。
     #[serde(default)]
     pub hold: bool,
@@ -788,6 +792,9 @@ pub struct VideoDownloadRequest {
     /// 与 `DownloadRequest::follow_default_dir` 同义。false 时不写键，旧日志原样往返。
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub follow_default_dir: bool,
+    /// 歌单子文件夹名（已清洗）：成品目录是开跑时的默认下载文件夹下的这一层。
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub folder: String,
     /// 搜索结果里的标题/UP 主/封面。有则入队立刻用，别等 B 站二次解析，刷新也不丢。
     #[serde(default)]
     pub title: String,
@@ -813,6 +820,7 @@ impl Default for VideoDownloadRequest {
             offset_ms: 0,
             dest_dir: String::new(),
             follow_default_dir: false,
+            folder: String::new(),
             title: String::new(),
             artist: String::new(),
             cover: String::new(),

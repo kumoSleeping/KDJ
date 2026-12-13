@@ -173,6 +173,9 @@ struct AudioRetry {
     /// `dest_dir` 来自默认下载文件夹（未指定目标，或拖进「全部曲目」）：开跑前随设置更新。
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     follow_default_dir: bool,
+    /// 歌单子文件夹名（已清洗），见 [`default_output_dir`]。
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    folder: String,
     external_preparation: bool,
 }
 
@@ -217,36 +220,40 @@ impl Entry {
         if dir.trim().is_empty() {
             return false;
         }
-        match self.task.kind {
+        let target = match self.task.kind {
             TaskKind::Audio => {
                 let Some(retry) = self.audio_retry.as_mut() else {
                     return false;
                 };
+                let target = default_output_dir(dir, &retry.folder);
                 if !(retry.follow_default_dir || self.task.dest_dir.trim().is_empty())
-                    || retry.dest_dir == dir
+                    || retry.dest_dir == target
                 {
                     return false;
                 }
-                retry.dest_dir = dir.to_string();
+                retry.dest_dir = target.clone();
+                target
             }
             TaskKind::Video => {
                 let Some(retry) = self.video_retry.as_mut() else {
                     return false;
                 };
+                let target = default_output_dir(dir, &retry.request.folder);
                 let explicit = !retry.request.dest_dir.trim().is_empty();
-                if (explicit && !retry.request.follow_default_dir) || retry.output_dir == dir {
+                if (explicit && !retry.request.follow_default_dir) || retry.output_dir == target {
                     return false;
                 }
-                retry.output_dir = dir.to_string();
+                retry.output_dir = target.clone();
                 if explicit {
-                    retry.request.dest_dir = dir.to_string();
+                    retry.request.dest_dir = target.clone();
                 }
+                target
             }
-        }
+        };
         if !self.task.dest_dir.trim().is_empty() {
-            self.task.dest_dir = dir.to_string();
+            self.task.dest_dir = target.clone();
         }
-        self.task.output_dir = dir.to_string();
+        self.task.output_dir = target;
         true
     }
 
@@ -2336,6 +2343,40 @@ fn relocate_download(path: &Path, dest_dir: &str) -> Result<PathBuf, String> {
     kdj_library::folders::move_file(path, &dest).map_err(|err| format!("{err:#}"))
 }
 
+/// 入队请求里「下到哪里」的三样，见 `DownloadRequest` 的同名字段。
+pub struct DownloadPlace {
+    pub dest_dir: String,
+    pub follow_default_dir: bool,
+    pub folder: String,
+}
+
+/// 入队时的成品目录和清洗后的歌单名。指定了文件夹就用它，不分歌单；否则是默认下载文件夹，
+/// 从歌单下载的再进以歌单命名的子文件夹。歌单名清洗后为空就不分。
+fn resolve_output_dir(dest_dir: &str, folder: &str, default_dir: &str) -> (String, String) {
+    if !dest_dir.trim().is_empty() {
+        return (dest_dir.to_string(), String::new());
+    }
+    let folder = kdj_core::paths::sanitize_filename_value(folder, "");
+    (default_output_dir(default_dir, &folder), folder)
+}
+
+/// 跟随默认下载文件夹的任务的成品目录。入队、改默认文件夹、开跑和重试都用它算。
+fn default_output_dir(default_dir: &str, folder: &str) -> String {
+    if folder.is_empty() {
+        default_dir.to_string()
+    } else {
+        Path::new(default_dir).join(folder).to_string_lossy().into_owned()
+    }
+}
+
+/// 歌单子文件夹在开跑时才建，免得排着没下的任务先留下空文件夹。
+/// 只建最后一层：下载文件夹本身不在了（设备未连接），由随后的校验报出来。
+fn create_playlist_folder(dest_dir: &str, folder: &str) {
+    if !folder.is_empty() {
+        let _ = std::fs::create_dir(dest_dir);
+    }
+}
+
 /// 建一条音频下载任务并在后台跑。
 pub fn enqueue_audio(
     state: Arc<AppState>,
@@ -2343,19 +2384,17 @@ pub fn enqueue_audio(
     source: SongSource,
     quality: Quality,
     analyze: bool,
-    dest_dir: String,
-    follow_default_dir: bool,
+    place: DownloadPlace,
     hold: bool,
 ) -> DownloadTask {
     let external_preparation = state
         .provider(source.platform)
         .is_some_and(|provider| provider.capabilities().external_download_preparation);
-    let requested_dest = dest_dir;
-    let output_dir = if requested_dest.trim().is_empty() {
-        state.config.download_dir().to_string_lossy().into_owned()
-    } else {
-        requested_dest.clone()
-    };
+    let (output_dir, folder) = resolve_output_dir(
+        &place.dest_dir,
+        &place.folder,
+        &state.config.download_dir().to_string_lossy(),
+    );
     let task = new_task(
         TaskKind::Audio,
         source.platform,
@@ -2363,7 +2402,7 @@ pub fn enqueue_audio(
         &source.title,
         &source.artist_text(),
         quality.as_str().to_string(),
-        requested_dest,
+        place.dest_dir,
         output_dir.clone(),
         source.cover.clone(),
     );
@@ -2376,7 +2415,8 @@ pub fn enqueue_audio(
             quality,
             analyze,
             dest_dir: output_dir.clone(),
-            follow_default_dir,
+            follow_default_dir: place.follow_default_dir,
+            folder,
             external_preparation,
         }),
         None,
@@ -2532,9 +2572,11 @@ async fn run_audio(
         quality,
         analyze,
         dest_dir,
+        folder,
         external_preparation,
         ..
     } = retry;
+    create_playlist_folder(&dest_dir, &folder);
     if let Err(message) = validate_download_target(Path::new(&dest_dir)) {
         worker.settle(TaskState::Failed, &message);
         return;
@@ -2759,7 +2801,7 @@ fn local_youtube_hls_ticket(value: &str) -> Option<String> {
 pub fn enqueue_video(
     state: Arc<AppState>,
     manager: Arc<DownloadManager>,
-    req: VideoDownloadRequest,
+    mut req: VideoDownloadRequest,
     hold: bool,
 ) -> DownloadTask {
     let external_preparation = state
@@ -2771,12 +2813,12 @@ pub fn enqueue_video(
     } else {
         format!("{}p", req.max_height)
     };
-    let explicit_dest = !req.dest_dir.trim().is_empty();
-    let dest_dir = if explicit_dest {
-        req.dest_dir.clone()
-    } else {
-        state.config.download_dir().to_string_lossy().into_owned()
-    };
+    let (dest_dir, folder) = resolve_output_dir(
+        &req.dest_dir,
+        &req.folder,
+        &state.config.download_dir().to_string_lossy(),
+    );
+    req.folder = folder;
     let title = {
         let hint = req.title.trim();
         if hint.is_empty() {
@@ -2880,6 +2922,7 @@ async fn run_video(
             .provider(platform)
             .is_some_and(|provider| provider.capabilities().external_download_preparation);
     let explicit_dest = !req.dest_dir.trim().is_empty();
+    create_playlist_folder(&dest_dir, &req.folder);
     if let Err(message) = validate_download_target(Path::new(&dest_dir)) {
         worker.settle(TaskState::Failed, &message);
         return;
@@ -3252,6 +3295,7 @@ mod tests {
             analyze: true,
             dest_dir: "/tmp/music".into(),
             follow_default_dir: false,
+            folder: String::new(),
             external_preparation,
         }
     }
@@ -3518,6 +3562,7 @@ mod tests {
                 analyze: true,
                 dest_dir: "/music".into(),
                 follow_default_dir: false,
+                folder: String::new(),
                 external_preparation: false,
             },
         );
@@ -3615,6 +3660,7 @@ mod tests {
                 analyze: true,
                 dest_dir: "/music".into(),
                 follow_default_dir: false,
+                folder: String::new(),
                 external_preparation: false,
             },
         );
@@ -3680,6 +3726,41 @@ mod tests {
         // 已经开跑的任务不再跟着后续的设置变化跑。
         manager.follow_default_dir("/tmp/late");
         assert_eq!(manager.get("follows").unwrap().output_dir, "/tmp/newer");
+    }
+
+    #[test]
+    fn playlist_tasks_keep_their_folder_under_a_changed_download_folder() {
+        let manager = manager();
+        let mut audio = sample_task("audio", TaskState::Queued, 1.0);
+        audio.output_dir = "/tmp/music/土嗨".into();
+        manager.insert(audio, CancellationToken::new());
+        let mut retry = sample_audio_retry(false);
+        retry.dest_dir = "/tmp/music/土嗨".into();
+        retry.folder = "土嗨".into();
+        manager.attach_audio_retry("audio", retry);
+        let mut video = sample_task("video", TaskState::Queued, 2.0);
+        video.kind = TaskKind::Video;
+        video.output_dir = "/tmp/music/土嗨".into();
+        manager.insert(video, CancellationToken::new());
+        manager.attach_video_retry(
+            "video",
+            VideoRetry {
+                request: VideoDownloadRequest {
+                    bvid: "BV1example".into(),
+                    folder: "土嗨".into(),
+                    ..Default::default()
+                },
+                output_dir: "/tmp/music/土嗨".into(),
+                external_preparation: false,
+            },
+        );
+
+        manager.follow_default_dir("/tmp/new");
+        let expected = Path::new("/tmp/new").join("土嗨").to_string_lossy().into_owned();
+        assert_eq!(manager.get("audio").unwrap().output_dir, expected);
+        let video = manager.get("video").unwrap();
+        assert_eq!((video.dest_dir.as_str(), video.output_dir.as_str()), ("", expected.as_str()));
+        assert_eq!(manager.start_audio_for("audio", None, "/tmp/new").unwrap().dest_dir, expected);
     }
 
     #[test]
@@ -3842,6 +3923,7 @@ mod tests {
                     analyze: false,
                     dest_dir: String::new(),
                     follow_default_dir: false,
+                    folder: String::new(),
                     external_preparation: true,
                 },
             );
@@ -3893,6 +3975,7 @@ mod tests {
                 analyze: false,
                 dest_dir: String::new(),
                 follow_default_dir: false,
+                folder: String::new(),
                 external_preparation: true,
             },
         );
@@ -4100,6 +4183,7 @@ mod tests {
                 analyze: true,
                 dest_dir: "/music".into(),
                 follow_default_dir: false,
+                folder: String::new(),
                 external_preparation: false,
             },
         );

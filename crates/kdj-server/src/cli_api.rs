@@ -562,6 +562,7 @@ pub async fn download(
             analyze: None,
             dest_dir,
             follow_default_dir: false,
+            folder: String::new(),
             hold: true,
         },
     )?;
