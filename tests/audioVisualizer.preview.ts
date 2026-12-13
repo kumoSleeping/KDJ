@@ -1,12 +1,15 @@
 import { prepareVisualizerScene, drawVisualizerFrame } from "../src/lib/audioVisualizerCanvas";
-import type { AudioVisualizerScene, VisualizerFeatureTimeline } from "../src/types/audioVisualizer";
+import { featureFrameCount, featureTimeline } from "../src/lib/audioVisualizerScene";
+import type { AudioVisualizerScene, VisualizerFeatureFrame } from "../src/types/audioVisualizer";
 
 async function loadImage(url: string): Promise<HTMLImageElement> {
   const image = new Image(); image.src = url; await image.decode(); return image;
 }
 async function check() {
   const request = await fetch("/request.json").then((r) => r.json()) as { scene: AudioVisualizerScene };
-  const timeline = await fetch("/features.json").then((r) => r.json()) as VisualizerFeatureTimeline;
+  // features.json is the frames as JSON; the studio keeps them as 16-bit values.
+  const features = await fetch("/features.json").then((r) => r.json()) as { sample_rate: number; sample_count: number; fps: number; frames: VisualizerFeatureFrame[] };
+  const timeline = featureTimeline(features.frames, features), frames = featureFrameCount(timeline);
   const images = await Promise.all(request.scene.images.map((_, i) => loadImage(`/image-${i}`)));
   const prepared = prepareVisualizerScene(request.scene, images);
   const expected = document.createElement("canvas"), decoded = document.createElement("canvas");
@@ -22,7 +25,7 @@ async function check() {
   video.src = "/render.mp4"; document.body.append(video); video.style.display = "none";
   await ready;
   const checks: { frame: number; meanAbsoluteError: number; over32Fraction: number }[] = [];
-  for (const frame of [0, Math.floor(timeline.frames.length / 2), timeline.frames.length - 1]) {
+  for (const frame of [0, Math.floor(frames / 2), frames - 1]) {
     const seeked = new Promise<void>((resolve) => video.addEventListener("seeked", () => resolve(), { once: true }));
     video.currentTime = (frame + 0.5) / fps;
     await seeked;

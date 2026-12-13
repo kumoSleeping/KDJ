@@ -1,6 +1,6 @@
 import type { TrackSummary } from "../types";
 import type { AudioVisualizerScene, VisualizerFeatureFrame, VisualizerFeatureTimeline } from "../types/audioVisualizer";
-import { createAudioVisualizerScene, validateVisualizerScene } from "./audioVisualizerScene";
+import { createAudioVisualizerScene, featureFrameCount, featureValue, validateVisualizerScene } from "./audioVisualizerScene";
 import { parseNeteaseWordLrc } from "./lrc";
 import type { StudioQuality } from "./visualizerStudioFrames";
 
@@ -182,16 +182,20 @@ export function lyricIndex(lines: LyricLine[], time: number): number {
 }
 export function studioDuration(timeline: VisualizerFeatureTimeline): number { return timeline.sample_count / timeline.sample_rate; }
 export function sampleStudioFeatures(timeline: VisualizerFeatureTimeline, time: number, output?: VisualizerFeatureFrame): VisualizerFeatureFrame {
-  const result = output ?? { bands: [], bass: 0, rms: 0, onset: 0 };
-  if (!timeline.frames.length) { result.bands.length = 64; result.bands.fill(0); result.bass = result.rms = result.onset = 0; return result; }
-  const at = clamp(time * timeline.fps, 0, timeline.frames.length - 1), i = Math.floor(at), a = timeline.frames[i], b = timeline.frames[Math.min(i + 1, timeline.frames.length - 1)], k = at - i;
-  const mix = (x: number, y: number) => x + (y - x) * k;
-  result.bands.length = a.bands.length;
-  for (let n = 0; n < a.bands.length; n++) result.bands[n] = mix(a.bands[n], b.bands[n] || 0);
-  result.bass = mix(a.bass, b.bass); result.rms = mix(a.rms, b.rms); result.onset = mix(a.onset, b.onset);
+  const result = output ?? { bands: [], bass: 0, rms: 0, onset: 0 }, count = featureFrameCount(timeline);
+  if (!count) { result.bands.length = 64; result.bands.fill(0); result.bass = result.rms = result.onset = 0; return result; }
+  const at = clamp(time * timeline.fps, 0, count - 1), i = Math.floor(at), j = Math.min(i + 1, count - 1), k = at - i, n = timeline.bands;
+  const mix = (v: number) => { const x = featureValue(timeline, i, v); return x + (featureValue(timeline, j, v) - x) * k; };
+  result.bands.length = n;
+  for (let b = 0; b < n; b++) result.bands[b] = mix(b);
+  result.bass = mix(n); result.rms = mix(n + 1); result.onset = mix(n + 2);
   return result;
 }
-export function studioPercentile(values: number[], fraction: number): number {
+/** One value of every frame: `k` < bands is a band, then bass, rms, onset (see `featureValue`). */
+export function studioFeatureTrack(timeline: VisualizerFeatureTimeline, k: number): Float32Array {
+  return Float32Array.from({ length: featureFrameCount(timeline) }, (_, i) => featureValue(timeline, i, k));
+}
+export function studioPercentile(values: number[] | Float32Array, fraction: number): number {
   values.sort((a, b) => a - b);
   return values[Math.floor(clamp(fraction) * Math.max(0, values.length - 1))] || 0;
 }
@@ -199,10 +203,12 @@ export function studioPercentile(values: number[], fraction: number): number {
 export function prepareStudioMotion(timeline: VisualizerFeatureTimeline): StudioMotion[] {
   let bass = 0, velocity = 0, pulse = 0, energy = 0, drift = 0, phase = 0;
   const dt = 1 / timeline.fps;
-  const rmsReference = Math.max(.025, studioPercentile(timeline.frames.map(f => f.rms), .95));
-  const onsetFloor = studioPercentile(timeline.frames.map(f => f.onset), .5);
-  const onsetRange = Math.max(.08, studioPercentile(timeline.frames.map(f => f.onset), .98) - onsetFloor);
-  return timeline.frames.map(f => {
+  const n = timeline.bands, bassTrack = studioFeatureTrack(timeline, n), rms = studioFeatureTrack(timeline, n + 1), onsets = studioFeatureTrack(timeline, n + 2);
+  const rmsReference = Math.max(.025, studioPercentile(rms.slice(), .95));
+  const onsetFloor = studioPercentile(onsets.slice(), .5);
+  const onsetRange = Math.max(.08, studioPercentile(onsets.slice(), .98) - onsetFloor);
+  return Array.from(rms, (_, i) => {
+    const f = { bass: bassTrack[i], rms: rms[i], onset: onsets[i] };
     const target = clamp(f.bass) ** 2;
     velocity += (105 * (target - bass) - 17 * velocity) * dt;
     bass += velocity * dt;

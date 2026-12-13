@@ -4,6 +4,7 @@
 
 import { getBridge } from "./bridge";
 import { captureDiagnostic } from "./diagnostics";
+import { decodeStudioAnalysis } from "./audioVisualizerScene";
 import type { LibraryQuery, TrackIndex } from "./libraryWindow";
 import {
   describeApiActivity,
@@ -1286,7 +1287,8 @@ export const visualizerApi = {
   analyze: (trackId: number, spectrum: import("../types/audioVisualizer").AudioVisualizerScene["spectrum"], signal?: AbortSignal) =>
     // `missing_tail`: seconds the file states but does not hold (cut off when it was downloaded or
     // copied); what does decode is drawn and exported.
-    request<{ timeline: import("../types/audioVisualizer").VisualizerFeatureTimeline; signature: string; missing_tail?: number }>("/visualizer/analyze", { method: "POST", body: JSON.stringify({ track_id: trackId, spectrum }), signal }),
+    // A whole song at 60 fps, sent as 16-bit values: JSON stopped the studio at half an hour.
+    requestBlob("/visualizer/analyze", { method: "POST", body: JSON.stringify({ track_id: trackId, spectrum }), signal }).then(async blob => decodeStudioAnalysis(await blob.arrayBuffer())),
   cover: async (trackId: number, signal?: AbortSignal): Promise<Blob | null> => {
     const response = await fetch(api.coverUrl(trackId), { signal });
     if (response.status === 204 || response.status === 404) return null;

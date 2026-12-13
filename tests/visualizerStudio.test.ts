@@ -3,10 +3,11 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import type { TrackSummary } from "../src/types";
 import type { VisualizerFeatureTimeline } from "../src/types/audioVisualizer";
+import { featureTimeline } from "../src/lib/audioVisualizerScene";
 import { createVisualizerProject, validateVisualizerProject, syncVisualizerImages, parseVisualizerLyrics, lyricIndex, sampleStudioFeatures, prepareStudioMotion, sampleStudioMotion, safeVisualizerName, studioClock, serializeVisualizerDraft, deserializeVisualizerDraft, studioCredits, fillStudioCredits, studioPictures, withStudioPictures } from "../src/lib/visualizerStudio";
 const track = { id: 42, path: "/music/pinned.wav", title: "JAPANIZED BLUE", artist: "cold kiss", album: "Album", filename: "pinned.wav" } as TrackSummary;
 function project() { const p = createVisualizerProject(track); syncVisualizerImages(p, 1); return p; }
-function timeline(): VisualizerFeatureTimeline { return { version: 1, sample_rate: 22050, sample_count: 22050 * 3, fps: 30, frames: Array.from({ length: 90 }, (_, i) => ({ bands: Array(64).fill(i === 30 ? .8 : 0), bass: i === 30 ? .8 : 0, rms: i === 30 ? .2 : 0, onset: i === 30 ? .7 : 0 })) }; }
+function timeline(): VisualizerFeatureTimeline { return featureTimeline(Array.from({ length: 90 }, (_, i) => ({ bands: Array(64).fill(i === 30 ? .8 : 0), bass: i === 30 ? .8 : 0, rms: i === 30 ? .2 : 0, onset: i === 30 ? .7 : 0 })), { sample_rate: 22050, sample_count: 22050 * 3, fps: 30 }); }
 
 test("reference defaults: required cover, 1080p canvas, small top disc, transparent mixed spectrum", () => {
   const empty = createVisualizerProject(track); assert.throws(() => validateVisualizerProject(empty), /图片/);
@@ -35,8 +36,9 @@ test("blank LRC timestamps clear a sentence; untimed text is not fake-synchroniz
   assert.deepEqual(parseVisualizerLyrics("[00:01]line\n[00:02]\nuntimed\n[00:99]bad"), [{ time: 1, lines: ["line"] }, { time: 2, lines: [] }]);
 });
 test("feature interpolation supports half frames for 60 fps", () => {
-  const t = timeline(); assert.equal(sampleStudioFeatures(t, 1).bands[0], .8);
-  assert.ok(Math.abs(sampleStudioFeatures(t, 1 - 1 / 60).bands[0] - .4) < 1e-10);
+  // Kept as 16-bit values: within 1/65535 of what the analysis wrote.
+  const t = timeline(); assert.ok(Math.abs(sampleStudioFeatures(t, 1).bands[0] - .8) < 1e-4);
+  assert.ok(Math.abs(sampleStudioFeatures(t, 1 - 1 / 60).bands[0] - .4) < 1e-4);
   assert.equal(sampleStudioFeatures(t, -3).bass, 0); assert.equal(sampleStudioFeatures(t, 999).bass, 0);
 });
 test("reusable feature output matches independent sampling across backward seeks without mutating the timeline", () => {
@@ -47,7 +49,7 @@ test("reusable feature output matches independent sampling across backward seeks
     assert.deepEqual(output, sampleStudioFeatures(t, time));
   }
   assert.deepEqual(t, before);
-  sampleStudioFeatures({ ...t, frames: [] }, 1, output);
+  sampleStudioFeatures({ ...t, values: new Uint16Array(0) }, 1, output);
   assert.deepEqual(output, { bands: Array(64).fill(0), bass: 0, rms: 0, onset: 0 });
 });
 test("spring motion is bounded, decays after sound and is independent of seek order", () => {

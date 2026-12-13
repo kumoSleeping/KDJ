@@ -15,7 +15,7 @@ let resolveLyrics!: (value: unknown) => void;
 const fixture = {
   analysis: new Promise(resolve => { resolveAnalysis = resolve; }),
   lyrics: new Promise(resolve => { resolveLyrics = resolve; }),
-  draws: [] as { time: number; timeline: { frames: { rms: number }[] } }[],
+  draws: [] as { time: number; timeline: { values: Uint16Array } }[],
   clock: { trackId:42, ready:true, fresh:true, playing:false, currentTime:30 },
   listeners: new Set<() => void>(),
   panelReads: 0,
@@ -38,9 +38,9 @@ const track = { id:42,title:"Test",artist:"",album:"",filename:"test.wav",path:"
     const firstCanvas = document.querySelector("canvas");
     assert.ok(firstCanvas, `artwork must appear while both lyrics and global analysis remain pending: ${document.body.innerHTML}`);
     assert.ok(fixture.draws.length > 0);
-    assert.equal(fixture.draws.at(-1)!.timeline.frames[0].rms,0);
+    assert.ok(fixture.draws.at(-1)!.timeline.values.every(v=>v===0),"the stand-in timeline is silent");
     await act(async()=> { await wait(270); });
-    await act(async()=> { resolveAnalysis({ signature:"test",timeline:{version:1,sample_rate:22050,sample_count:180*22050,fps:60,frames:[{bands:[.5],rms:.2,bass:.3,onset:0}]}}); await wait(0); });
+    await act(async()=> { resolveAnalysis({ signature:"test",timeline:{version:2,sample_rate:22050,sample_count:180*22050,fps:60,bands:1,values:Uint16Array.of(32768,19661,13107,0)}}); await wait(0); });
     assert.equal(document.querySelector("canvas"),firstCanvas,"analysis arrival must retain the canvas node");
     step(performance.now()+300);
     const settled = fixture.draws.length;

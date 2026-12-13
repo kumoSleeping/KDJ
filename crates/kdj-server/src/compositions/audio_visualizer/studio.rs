@@ -12,7 +12,10 @@ use std::{collections::{BTreeMap, HashMap}, path::PathBuf, sync::{Arc, Mutex, Co
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
-const MAX_DURATION_MS: i64 = 30 * 60 * 1000;
+/// No length of its own: the sound and the picture are streamed to the file, and the timeline the
+/// window holds is about 22 MB an hour at 48 bands. Only the analyzer's guard against a broken or
+/// endless file stands.
+const MAX_DURATION_MS: i64 = kdj_analysis::visualizer::MAX_SECONDS as i64 * 1000;
 /// Uploaded GOPs the muxer has not taken yet: wider than the window's renderer count, so one
 /// slow GOP does not idle every other renderer.
 const MAX_WINDOW: u64 = 12;
@@ -283,15 +286,30 @@ async fn cover_render(State(state): State<Arc<AppState>>, Json(p): Json<CoverRen
 
 #[derive(Deserialize)]
 struct Analyze { track_id: i64, spectrum: Spectrum }
-// Typed body: a json! Value tree of an 18k-frame timeline peaks ~6x higher and widens every f32 to 17 digits.
+/// The head of an analysis body. The body, as `decodeStudioAnalysis` (audioVisualizerScene.ts) reads
+/// it: `KDJF`, the head's length (u32 LE), the head as JSON, zeros to a multiple of 4, then the
+/// timeline's values as u16 LE. As JSON a 30-minute song was some 50 MB and a hundred thousand
+/// objects in the window, which is why the studio once stopped at half an hour.
 #[derive(Serialize)]
-struct Analyzed {
-    timeline: kdj_analysis::visualizer::FeatureTimeline,
-    signature: String,
+struct AnalyzedHead<'a> {
+    version: u32, sample_rate: u32, sample_count: u64, fps: u32, bands: usize,
+    signature: &'a str,
     /// Seconds the file states but does not hold: it ends early (cut off while it was downloaded or
     /// copied). Everything that does decode is drawn and exported; the window says what is missing.
     #[serde(skip_serializing_if = "Option::is_none")]
     missing_tail: Option<f64>,
+}
+fn analysis_body(timeline: &kdj_analysis::visualizer::FeatureTimeline, signature: &str, missing_tail: Option<f64>) -> Result<Bytes> {
+    let t = timeline;
+    let head = serde_json::to_vec(&AnalyzedHead { version: t.version, sample_rate: t.sample_rate, sample_count: t.sample_count, fps: t.fps, bands: t.bands, signature, missing_tail })?;
+    let start = (8 + head.len()).next_multiple_of(4);
+    let mut body = Vec::with_capacity(start + t.values.len() * 2);
+    body.extend_from_slice(b"KDJF");
+    body.extend_from_slice(&u32::try_from(head.len())?.to_le_bytes());
+    body.extend_from_slice(&head);
+    body.resize(start, 0);
+    for value in &t.values { body.extend_from_slice(&value.to_le_bytes()); }
+    Ok(Bytes::from(body))
 }
 
 // Cache the serialized response: a warm reopen needs neither decode/FFT nor a second
@@ -318,14 +336,14 @@ impl AnalysisCache {
 }
 fn analysis_response(bytes: Bytes) -> axum::response::Response {
     use axum::response::IntoResponse;
-    ([(axum::http::header::CONTENT_TYPE, "application/json")], bytes).into_response()
+    ([(axum::http::header::CONTENT_TYPE, "application/octet-stream")], bytes).into_response()
 }
 async fn analyze(State(state): State<Arc<AppState>>, Json(p): Json<Analyze>) -> ApiResult<axum::response::Response> {
     let scene = Scene { spectrum: p.spectrum.clone(), ..Scene::with_image(std::env::temp_dir().join("kdj-studio-validation.png").to_string_lossy().into_owned()) };
     scene.validate().map_err(ApiError::bad_request)?;
     let audio = track_audio(&state, p.track_id)?;
     let signature = fingerprint(&audio)?;
-    let key = serde_json::to_string(&("studio-60-v1", &audio, &signature, p.spectrum.bands, p.spectrum.sensitivity, p.spectrum.smoothing)).map_err(anyhow::Error::from)?;
+    let key = serde_json::to_string(&("studio-60-v2", &audio, &signature, p.spectrum.bands, p.spectrum.sensitivity, p.spectrum.smoothing)).map_err(anyhow::Error::from)?;
     static CACHE: std::sync::OnceLock<Mutex<AnalysisCache>> = std::sync::OnceLock::new();
     let cache = CACHE.get_or_init(|| Mutex::new(AnalysisCache::default()));
     if let Some(bytes) = cache.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
@@ -344,7 +362,7 @@ async fn analyze(State(state): State<Arc<AppState>>, Json(p): Json<Analyze>) -> 
     // lets symphonia guess it, and a fragmented MP4 says nothing; then the decode alone counts.
     let header = { let path = audio.clone(); tokio::task::spawn_blocking(move || kdj_analysis::decode::stated_duration(&path)).await.map_err(anyhow::Error::from)?? };
     let header_ms = header.map(|secs| secs * 1000.);
-    let length = |ms: f64| api_check(ms >= 1. && ms <= MAX_DURATION_MS as f64, "初版支持最长 30 分钟的完整音频");
+    let length = |ms: f64| api_check(ms >= 1. && ms <= MAX_DURATION_MS as f64, "音频超过六小时，无法生成画面");
     if let Some(ms) = header_ms { length(ms)?; }
     let path = audio.clone(); let token = cancel.clone();
     let started = Instant::now();
@@ -364,7 +382,7 @@ async fn analyze(State(state): State<Arc<AppState>>, Json(p): Json<Analyze>) -> 
     // A file that ends before the length it states is played, drawn and exported as far as it
     // goes, as every player plays it; a decode that fails midway has already failed above.
     let missing_tail = header_ms.map(|ms| (ms - decoded_ms) / 1000.).filter(|secs| *secs > 0.25);
-    let bytes = Bytes::from(serde_json::to_vec(&Analyzed { timeline, signature, missing_tail }).map_err(anyhow::Error::from)?);
+    let bytes = analysis_body(&timeline, &signature, missing_tail)?;
     cache.lock().unwrap_or_else(|e| e.into_inner()).insert(key, bytes.clone());
     Ok(analysis_response(bytes))
 }
@@ -632,15 +650,18 @@ async fn mux_editor_video(p: &Export, sound: Sound, audio: &std::path::Path, sta
 mod tests {
     use super::*;
     #[test]
-    fn studio_analysis_body_keeps_f32_features_typed() {
-        // A json! Value tree widened each f32 to f64 (0.5341235399246216) and peaked ~6x the typed body.
-        use kdj_analysis::visualizer::{FeatureFrame, FeatureTimeline};
-        let frame = FeatureFrame { bands: vec![0.53412354; 3], bass: 0.1, rms: 0.2, onset: 0.3 };
-        let timeline = FeatureTimeline { version: 1, sample_rate: 22050, sample_count: 22050, fps: 60, frames: vec![frame; 2] };
-        let body = serde_json::to_string(&Analyzed { timeline, signature: "1:2:3".into(), missing_tail: None }).unwrap();
-        assert!(body.contains("[0.53412354,0.53412354,0.53412354]") && !body.contains("0.5341235399"), "{body}");
-        let back: serde_json::Value = serde_json::from_str(&body).unwrap();
-        assert_eq!(back["signature"], "1:2:3"); assert_eq!(back["timeline"]["frames"][1]["onset"].as_f64().unwrap() as f32, 0.3);
+    fn studio_analysis_body_is_a_json_head_and_aligned_u16_values() {
+        use kdj_analysis::visualizer::FeatureTimeline;
+        let timeline = FeatureTimeline { version: 2, sample_rate: 22050, sample_count: 22050, fps: 60, bands: 2, values: vec![0, 1, 2, 3, 65535, 0x1234, 7, 8, 9, 10] };
+        let body = analysis_body(&timeline, "1:2:3", Some(1.5)).unwrap();
+        assert_eq!(&body[..4], b"KDJF");
+        let len = u32::from_le_bytes(body[4..8].try_into().unwrap()) as usize;
+        let head: serde_json::Value = serde_json::from_slice(&body[8..8 + len]).unwrap();
+        assert_eq!(head["signature"], "1:2:3"); assert_eq!(head["bands"], 2); assert_eq!(head["missing_tail"], 1.5);
+        let start = (8 + len).next_multiple_of(4);
+        assert!(body[8 + len..start].iter().all(|&b| b == 0));
+        let values: Vec<u16> = body[start..].chunks(2).map(|b| u16::from_le_bytes([b[0], b[1]])).collect();
+        assert_eq!(values, timeline.values);
     }
     #[test]
     fn studio_analysis_cache_is_bounded_and_promotes_hits() {

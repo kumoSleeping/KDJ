@@ -41,10 +41,10 @@ test("export workers are bounded by cores and by memory", () => {
   assert.equal(studioWorkerCount(1920, 1080, 1600 * 1600, 18_000 * 68, 8), 6);
   assert.equal(studioWorkerCount(1920, 1080, 0, 0, 64), 8);
   assert.equal(studioWorkerCount(1920, 1080, 0, 0, 2), 1, "a dual-core machine still gets one off-thread renderer");
-  // 1440p, two 16 MP images and a 30-minute 60 fps timeline: memory, not cores, limits.
-  const workers = studioWorkerCount(2560, 1440, 32_000_000, 108_000 * 68, 16);
+  // 1440p, two 16 MP images and a two-hour 60 fps timeline of 48 bands: memory, not cores, limits.
+  const workers = studioWorkerCount(2560, 1440, 32_000_000, 432_000 * 51, 16);
   assert.equal(workers, 2);
-  assert.ok(workers * (2560 * 1440 * 4 * 10 + 32_000_000 * 4 + 108_000 * 68 * 16) <= 768 * 1024 * 1024);
+  assert.ok(workers * (2560 * 1440 * 4 * 10 + 32_000_000 * 4 + 432_000 * 51 * 4) <= 768 * 1024 * 1024);
 });
 test("the editor's encoder gets the level and bitrate of its canvas", () => {
   assert.equal(studioAvcCodec(1920, 1080, 30), "avc1.640028");

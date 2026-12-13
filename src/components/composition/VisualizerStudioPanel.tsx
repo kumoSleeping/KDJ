@@ -335,8 +335,8 @@ function Studio({ track, inline, showDetails, popup, onClose, onContentStateChan
   // A tiny neutral timeline lets artwork render before global audio analysis. It does not
   // fabricate spectral activity or allocate one silent frame per second of a long track.
   const firstPaintTimeline = useMemo<VisualizerFeatureTimeline>(() => ({
-    version: 1, sample_rate: 22050, sample_count: Math.max(1, Math.round((track.duration || 1) * 22050)),
-    fps: 30, frames: [{ bands: Array(64).fill(0), bass: 0, rms: 0, onset: 0 }],
+    version: 2, sample_rate: 22050, sample_count: Math.max(1, Math.round((track.duration || 1) * 22050)),
+    fps: 30, bands: 64, values: new Uint16Array(64 + 3),
   }), [track.duration]);
   // A picture that cannot be drawn says why: swallowed, it left the blurred cover and its spinner
   // up for ever, with nothing to report.

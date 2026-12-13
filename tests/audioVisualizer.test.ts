@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createAudioVisualizerScene, validateVisualizerScene, visualizerArcX, visualizerArcNormal, visualizerSpectrumRect, visualizerDiscAngle, visualizerCropExtent, visualizerFrameIndex } from "../src/lib/audioVisualizerScene";
+import { createAudioVisualizerScene, validateVisualizerScene, visualizerArcX, visualizerArcNormal, visualizerSpectrumRect, visualizerDiscAngle, visualizerCropExtent, visualizerFrameIndex, decodeStudioAnalysis, featureFrame, featureFrameCount } from "../src/lib/audioVisualizerScene";
 import type { VisualizerFeatureTimeline } from "../src/types/audioVisualizer";
 import { rasterizeVisualizerSpectrum } from "../src/lib/audioVisualizerRaster";
 
@@ -55,10 +55,24 @@ test("left/right transforms and separate projects do not alias", () => {
 });
 
 test("seeking uses deterministic audio frame indices rather than wall time", () => {
-  const timeline: VisualizerFeatureTimeline = { version: 1, sample_rate: 22050, sample_count: 44100, fps: 30, frames: Array.from({ length: 60 }, () => ({ bands: [0], bass: 0, rms: 0, onset: 0 })) };
+  const timeline: VisualizerFeatureTimeline = { version: 2, sample_rate: 22050, sample_count: 44100, fps: 30, bands: 1, values: new Uint16Array(60 * 4) };
   for (const [time, expected] of [[0, 0], [1 / 30, 1], [1, 30], [1.99, 59], [12, 59], [-3, 0], [NaN, 0]]) {
     assert.equal(visualizerFrameIndex(timeline, time), expected);
   }
-  assert.equal(visualizerFrameIndex({ ...timeline, frames: [] }, 0), -1);
+  assert.equal(visualizerFrameIndex({ ...timeline, values: new Uint16Array(0) }, 0), -1);
   assert.equal(visualizerFrameIndex(timeline, 1), 30);
+});
+
+test("the studio's analysis arrives as a JSON head and little-endian 16-bit values", () => {
+  const head = new TextEncoder().encode(JSON.stringify({ version: 2, sample_rate: 22050, sample_count: 22050, fps: 60, bands: 1, signature: "1:2:3", missing_tail: 1.5 }));
+  const start = Math.ceil((8 + head.length) / 4) * 4, values = [0, 65535, 32768, 0x1234, 1, 2, 3, 4];
+  const body = new Uint8Array(start + values.length * 2), view = new DataView(body.buffer);
+  body.set(new TextEncoder().encode("KDJF")); view.setUint32(4, head.length, true); body.set(head, 8);
+  values.forEach((v, i) => view.setUint16(start + i * 2, v, true));
+  const { timeline, signature, missing_tail } = decodeStudioAnalysis(body.buffer);
+  assert.equal(signature, "1:2:3"); assert.equal(missing_tail, 1.5);
+  assert.deepEqual([...timeline.values], values); assert.equal(featureFrameCount(timeline), 2);
+  assert.deepEqual(featureFrame(timeline, 0), { bands: [0], bass: 1, rms: 32768 / 65535, onset: 0x1234 / 65535 });
+  assert.throws(() => decodeStudioAnalysis(body.buffer.slice(0, body.length - 2)), /不完整/);
+  assert.throws(() => decodeStudioAnalysis(new TextEncoder().encode("{\"timeline\":1}").buffer), /无法识别/);
 });

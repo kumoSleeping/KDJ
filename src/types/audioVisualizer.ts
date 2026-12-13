@@ -25,10 +25,14 @@ export interface VisualizerFeatureFrame {
   rms: number;
   onset: number;
 }
+/** A song's features at the analysis rate, as the server keeps them (`FeatureTimeline`,
+ * kdj-analysis visualizer.rs): frame after frame its `bands` values, then bass, rms and onset,
+ * each 0..1 written as 0..65535. Read a frame with `featureFrame` (audioVisualizerScene.ts). */
 export interface VisualizerFeatureTimeline {
-  version: 1;
+  version: 2;
   sample_rate: number;
   sample_count: number;
-  fps: 30;
-  frames: VisualizerFeatureFrame[];
+  fps: number;
+  bands: number;
+  values: Uint16Array;
 }

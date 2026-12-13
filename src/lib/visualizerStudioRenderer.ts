@@ -1,10 +1,10 @@
 import type { VisualizerFeatureTimeline, VisualizerFeatureFrame } from "../types/audioVisualizer";
-import { defaultVisualizerTransform } from "./audioVisualizerScene";
+import { defaultVisualizerTransform, featureFrameCount, featureValue } from "./audioVisualizerScene";
 import { fitVisualizerImage, visualizerCanvas, type VisualizerImage } from "./audioVisualizerImage";
 import { beatLevel, beatPulseIndex, GLOW_REST, PULSES_PER_CYCLE, songBeat, type SongBeat } from "./songColorBeat";
 import { inkOnGround, inkTone, lightColours, parseHex, relativeLuminance, songColorPalette, toneOf } from "./songColorPalette";
 import { extractStudioPalette, type StudioPalette } from "./visualizerStudioPalette";
-import { clamp, lyricIndex, parseVisualizerLyrics, prepareStudioMotion, sampleStudioFeatures, sampleStudioMotion, studioBeatGrid, studioClock, studioDuration, studioPercentile, STUDIO_CREDITS, STUDIO_CREDIT_LABELS, STUDIO_FONTS, validateVisualizerProject, type LyricLine, type StudioMotion, type VisualizerProject } from "./visualizerStudio";
+import { clamp, lyricIndex, parseVisualizerLyrics, prepareStudioMotion, sampleStudioFeatures, sampleStudioMotion, studioBeatGrid, studioClock, studioDuration, studioFeatureTrack, studioPercentile, STUDIO_CREDITS, STUDIO_CREDIT_LABELS, STUDIO_FONTS, validateVisualizerProject, type LyricLine, type StudioMotion, type VisualizerProject } from "./visualizerStudio";
 
 const LYRIC_ACTIVE_SCALE = 1.2;
 const LYRIC_PREVIEW_SCALE = .88;
@@ -101,14 +101,16 @@ function cachedLayer(image: VisualizerImage, key: unknown[], render: () => HTMLC
 const timelineData = new WeakMap<VisualizerFeatureTimeline, { motion: StudioMotion[]; energyTrace: Float32Array; spectrumScale: number }>();
 function prepareTimeline(timeline: VisualizerFeatureTimeline) {
   const cached = timelineData.get(timeline); if (cached) return cached;
-  const rmsReference = Math.max(.025, studioPercentile(timeline.frames.map(f => f.rms), .95));
-  const peak = studioPercentile(timeline.frames.map(f => Math.max(...f.bands)), .95);
+  const count = featureFrameCount(timeline), rms = studioFeatureTrack(timeline, timeline.bands + 1);
+  const rmsReference = Math.max(.025, studioPercentile(rms.slice(), .95));
+  const loudest = Float32Array.from({ length: count }, (_, i) => { let m = 0; for (let b = 0; b < timeline.bands; b++) m = Math.max(m, featureValue(timeline, i, b)); return m; });
+  const peak = studioPercentile(loudest, .95);
   const spectrumScale = .85 / Math.max(.25, Math.expm1(peak * SPECTRUM_CONTRAST) / Math.expm1(SPECTRUM_CONTRAST));
   const follow = 1 - Math.exp(-6 / timeline.fps); let baseline = 0;
   // AC energy, not fabricated PCM or a clipped, filled volume meter.
-  const energyTrace = Float32Array.from(timeline.frames, f => {
-    baseline += (f.rms - baseline) * follow;
-    return Math.tanh((f.rms - baseline) / rmsReference * 6.5);
+  const energyTrace = rms.map(value => {
+    baseline += (value - baseline) * follow;
+    return Math.tanh((value - baseline) / rmsReference * 6.5);
   });
   const result = { motion: prepareStudioMotion(timeline), energyTrace, spectrumScale };
   timelineData.set(timeline, result); return result;
@@ -211,7 +213,7 @@ function lightTexture(mist: boolean, color: string, heart: number): HTMLCanvasEl
  * Geometry/time/color stay shared. Expensive immutable layers survive text/color edits. */
 export function prepareStudio(project: VisualizerProject, images: VisualizerImage[], timeline: VisualizerFeatureTimeline, previewWidth?: number): PreparedStudio {
   validateVisualizerProject(project);
-  if (images.length !== project.scene.images.length || !timeline.frames.length) throw new Error("图片或音频尚未准备完成");
+  if (images.length !== project.scene.images.length || !featureFrameCount(timeline)) throw new Error("图片或音频尚未准备完成");
   const p = structuredClone(project), scale = previewWidth ? Math.min(1, previewWidth / p.scene.canvas.width) : 1;
   p.scene.canvas.width = Math.max(2, Math.round(p.scene.canvas.width * scale));
   p.scene.canvas.height = Math.max(2, Math.round(p.scene.canvas.height * scale));

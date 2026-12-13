@@ -185,7 +185,7 @@ async function createStudioWorkerPool(project: VisualizerProject, prepared: Prep
   const started = performance.now(), { width, height } = prepared.project.scene.canvas, fps = prepared.project.output.fps;
   const timeline = prepared.timeline, count = Math.ceil(studioDuration(timeline) * fps);
   const imagePixels = images.reduce((sum, image) => sum + image.naturalWidth * image.naturalHeight, 0);
-  const size = studioWorkerCount(width, height, imagePixels, timeline.frames.length * ((timeline.frames[0]?.bands.length ?? 0) + 4), navigator.hardwareConcurrency || 4);
+  const size = studioWorkerCount(width, height, imagePixels, timeline.values.length, navigator.hardwareConcurrency || 4);
   // Vite emits the worker chunk; tool bundles that leave this URL unresolved fail to start it.
   const workers = Array.from({ length: size }, () => new StudioWorker(new Worker(new URL("./visualizerStudioExport.worker.ts", import.meta.url), { type: "module" })));
   const abort = () => { for (const worker of workers) worker.fail(new DOMException("可视化导出已取消", "AbortError")); };
@@ -193,12 +193,12 @@ async function createStudioWorkerPool(project: VisualizerProject, prepared: Prep
   const timer = window.setTimeout(() => { for (const worker of workers) worker.fail(new Error("可视化导出线程启动超时")); }, WORKER_SETUP_MS);
   signal.addEventListener("abort", abort);
   try {
-    const { baseUrl, authToken } = getBridge(), text = JSON.stringify(timeline);
+    const { baseUrl, authToken } = getBridge();
     // The draft project, not the prepared copy: preparation resolves the accent and
     // the disc position, and must start from the same inputs in every worker.
     await Promise.all(workers.map(async worker => {
       const bitmaps = await Promise.all(images.map(image => createImageBitmap(image)));
-      await worker.call({ type: "init", project, images: bitmaps, timeline: text, baseUrl, authToken }, bitmaps);
+      await worker.call({ type: "init", project, images: bitmaps, timeline, baseUrl, authToken }, bitmaps);
     }));
     // Measure the whole pool, both context hints: a hint that wins on one canvas can
     // serialize in a shared GPU process once every worker draws at the same time.

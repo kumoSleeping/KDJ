@@ -10,9 +10,8 @@ import { h264ParameterSets, rgbaToYuv420, studioChunkFrames, studioVideoBitrate 
 import { createGopEncoder, postGop, type GopEncoder, type StudioFrameTiming, type StudioWorkerStep } from "./studioEncoder";
 
 export type StudioWorkerCommand =
-  /** The timeline arrives as JSON text: one string copy per worker instead of
-   * serializing every feature object on the editor thread. */
-  | { type: "init"; project: VisualizerProject; images: ImageBitmap[]; timeline: string; baseUrl: string; authToken: string }
+  /** The timeline's values are one typed array: each worker gets a plain copy of it. */
+  | { type: "init"; project: VisualizerProject; images: ImageBitmap[]; timeline: VisualizerFeatureTimeline; baseUrl: string; authToken: string }
   | { type: "context"; willReadFrequently: boolean }
   | { type: "time"; indices: number[] }
   /** Opens this renderer's encoder and proves it on a short GOP. */
@@ -88,7 +87,7 @@ async function handle(command: StudioWorkerCommand): Promise<StudioWorkerResult 
   switch (command.type) {
     case "init": {
       server = { baseUrl: command.baseUrl, authToken: command.authToken };
-      prepared = prepareStudio(command.project, command.images, JSON.parse(command.timeline) as VisualizerFeatureTimeline);
+      prepared = prepareStudio(command.project, command.images, command.timeline);
       // Prepared layers own their own copies; release the decoded sources now.
       for (const image of command.images) image.close();
       return;

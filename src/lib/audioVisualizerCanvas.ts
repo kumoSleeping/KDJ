@@ -1,5 +1,5 @@
 import type { AudioVisualizerScene, VisualizerFeatureTimeline } from "../types/audioVisualizer";
-import { defaultVisualizerTransform, validateVisualizerScene, visualizerArcX, visualizerDiscAngle, visualizerFrameIndex } from "./audioVisualizerScene";
+import { defaultVisualizerTransform, validateVisualizerScene, visualizerArcX, visualizerDiscAngle, visualizerFrameIndex, featureFrame } from "./audioVisualizerScene";
 import { fitVisualizerImage, type VisualizerImage } from "./audioVisualizerImage";
 import { drawVisualizerSpectrum } from "./audioVisualizerSpectrum";
 
@@ -39,8 +39,9 @@ export function prepareVisualizerScene(input: AudioVisualizerScene, images: Visu
 /** Time comes from the pinned song. Wall time and the global song store are never read. */
 export function drawVisualizerFrame(context: CanvasRenderingContext2D, prepared: PreparedVisualizerScene, timeline: VisualizerFeatureTimeline, seconds: number): void {
   const { scene } = prepared, { width, height, fps } = scene.canvas;
-  const index = visualizerFrameIndex(timeline, seconds), frame = timeline.frames[index];
-  if (!frame || timeline.fps !== fps || frame.bands.length !== scene.spectrum.bands) throw new Error("可视化时间序列与场景不匹配");
+  const index = visualizerFrameIndex(timeline, seconds);
+  if (index < 0 || timeline.fps !== fps || timeline.bands !== scene.spectrum.bands) throw new Error("可视化时间序列与场景不匹配");
+  const frame = featureFrame(timeline, index);
   context.save(); context.setTransform(1, 0, 0, 1, 0, 0);
   context.globalAlpha = 1; context.globalCompositeOperation = "source-over";
   context.fillStyle = "black"; context.fillRect(0, 0, width, height);
