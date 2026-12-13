@@ -912,25 +912,29 @@ fn fail_update(app: &tauri::AppHandle, error: impl ToString) -> String {
     message
 }
 
-/// 更新出错时说清是哪一类：连不上 GitHub（DNS、超时、TLS，在国内常见），还是清单里
-/// 没有本机的包（发行包仍在构建中）。插件自己记的那行只有 `error sending request`，
-/// 不带下层原因，完整的原因链在这里记进日志，也附在给用户的提示后面。
+/// 更新出错时说清是哪一类、该怎么办：连不上 GitHub（DNS、TLS，在国内常见）、连上了但超时，
+/// 还是安装包还没就绪（清单里没有本机的包，或下载安装包时 GitHub 回的不是 2xx——插件把
+/// 后者报成 `Error::Network`，发版途中包还没传完时就是 404）。插件自己记的那行只有
+/// `error sending request`，不带下层原因；完整的原因链在这里记进日志（错误报告会带上），
+/// 给用户的提示只说结论和办法，不附英文原因链。认不出的错误才原样给出原因链。
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn update_error(stage: &str, err: tauri_plugin_updater::Error) -> String {
     use tauri_plugin_updater::Error;
     let chain = error_chain(&err);
     tracing::warn!(stage, error = %chain, "更新失败");
-    let reason = match &err {
-        Error::Reqwest(e) if e.is_timeout() => "连接 GitHub 超时，请检查网络或代理后重试",
-        Error::Reqwest(e) if e.is_connect() => "连不上 GitHub，请检查网络或代理后重试",
-        Error::Reqwest(_) | Error::Network(_) => "访问 GitHub 失败，请检查网络或代理后重试",
-        Error::ReleaseNotFound
+    const ELSEWHERE: &str = "请打开代理后重试，或用浏览器到 GitHub 的 Release 页下载安装包";
+    match &err {
+        Error::Reqwest(e) if e.is_timeout() => format!("连接 GitHub 超时。{ELSEWHERE}"),
+        Error::Reqwest(e) if e.is_connect() => format!("连不上 GitHub，更新包放在那里。{ELSEWHERE}"),
+        // 连上了，但中途断了或回的内容读不出来（比如代理回了一张网页）。
+        Error::Reqwest(_) => "访问 GitHub 失败，请检查网络或代理后重试".into(),
+        Error::Network(_)
+        | Error::ReleaseNotFound
         | Error::TargetNotFound(_)
         | Error::TargetsNotFound(_)
-        | Error::Serialization(_) => "还没有本机可用的更新包，发行包可能仍在构建中",
-        _ => return chain,
-    };
-    format!("{reason}（{chain}）")
+        | Error::Serialization(_) => "新版本的安装包还在构建，过一会儿再试".into(),
+        _ => chain,
+    }
 }
 
 /// 一个错误和它的各层原因，用「：」连起来；已经写进上一层文字的原因不重复。
