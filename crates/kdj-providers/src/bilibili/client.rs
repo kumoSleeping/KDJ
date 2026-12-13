@@ -57,7 +57,7 @@ pub struct BiliClient {
 impl BiliClient {
     pub fn new(session_dir: &Path) -> Result<Self> {
         crate::session_fs::ensure_private_dir(session_dir)?;
-        let http = crate::net::http_timeouts(reqwest::Client::builder().user_agent(USER_AGENT))
+        let http = crate::net::http_timeouts(crate::system_proxy::system(reqwest::Client::builder().user_agent(USER_AGENT)))
             .build()
             .context("构建 B 站 HTTP 客户端失败")?;
         let session_path = session_dir.join("bilibili.json");

@@ -45,9 +45,12 @@ serde_json = "1.0.151"
 sha1 = "0.10"
 sha2 = "0.10"
 thiserror = "2.0.19"
-tokio = { version = "1.53.1", features = ["rt-multi-thread", "macros", "sync", "fs", "time", "io-util", "process"] }
+tokio = { version = "1.53.1", features = ["rt-multi-thread", "macros", "sync", "fs", "time", "io-util", "process", "net"] }
 tokio-tungstenite = { version = "0.29", default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }
 tokio-util = "0.7.19"
+# system_proxy：每次建连前先确认系统代理连得上（reqwest 的 connector_layer）。
+tower-layer = "0.3"
+tower-service = "0.3"
 tracing = "0.1.44"
 url = "2.5.8"
 
@@ -55,8 +58,9 @@ url = "2.5.8"
 rookie = { version = "0.5.6", path = "../../vendor/rookie" }
 rust-ini = "0.21"
 # GUI launches do not inherit shell proxy variables. Honor desktop OS proxies
-# for provider/tool downloads and for guarded media when a proxy covers the host;
-# loopback clients opt out explicitly.
+# for provider/tool downloads and for guarded media when a proxy covers the host,
+# going direct while it does not answer (src/system_proxy.rs); loopback clients
+# opt out explicitly.
 reqwest = { version = "=0.13.4", default-features = false, features = ["system-proxy"] }
 hyper-util = { version = "=0.1.20", default-features = false, features = ["client-proxy", "client-proxy-system"] }
 tempfile = "3.27"

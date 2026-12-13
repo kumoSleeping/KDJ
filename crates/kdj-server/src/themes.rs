@@ -116,7 +116,7 @@ async fn install(
 }
 
 async fn install_official(root: &FsPath, id: &str) -> anyhow::Result<()> {
-    let client = reqwest::Client::builder()
+    let client = kdj_providers::system_proxy::system(reqwest::Client::builder())
         .https_only(true)
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(std::time::Duration::from_secs(15))

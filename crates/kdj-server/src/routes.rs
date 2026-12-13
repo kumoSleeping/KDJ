@@ -1091,10 +1091,15 @@ async fn search_cover(Json(payload): Json<SearchCoverRequest>) -> ApiResult<Resp
             .referer(false)
             .timeout(std::time::Duration::from_secs(12))
             .user_agent("KDJ cover matcher");
-        if let kdj_providers::net::MediaTarget::Pinned(addrs) = &target {
+        builder = match &target {
             // 代理会绕过 `resolve_to_addrs`，并替我们访问原本已拒绝的私网地址。
-            builder = builder.no_proxy().resolve_to_addrs(host, addrs);
-        }
+            kdj_providers::net::MediaTarget::Pinned(addrs) => {
+                builder.no_proxy().resolve_to_addrs(host, addrs)
+            }
+            kdj_providers::net::MediaTarget::ProxyManaged => {
+                kdj_providers::system_proxy::system(builder)
+            }
+        };
         let client = builder
             .build()
             .map_err(|error| ApiError::bad_request(format!("封面代理不可用：{error}")))?;

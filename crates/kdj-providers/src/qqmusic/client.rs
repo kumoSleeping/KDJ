@@ -258,7 +258,7 @@ pub struct QqClient {
 impl QqClient {
     pub fn new(session_dir: &Path) -> Result<Self> {
         crate::session_fs::ensure_private_dir(session_dir)?;
-        let http = crate::net::http_timeouts(reqwest::Client::builder().user_agent(DESKTOP_UA))
+        let http = crate::net::http_timeouts(crate::system_proxy::system(reqwest::Client::builder().user_agent(DESKTOP_UA)))
             .build()
             .context("构建 QQ 音乐 HTTP 客户端失败")?;
         let session_path = session_dir.join("qqmusic.json");

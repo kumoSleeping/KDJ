@@ -131,7 +131,7 @@ fn is_newer(current: &str, candidate: &str) -> bool {
 
 pub async fn check(current: &str) -> Result<UpdateInfo> {
     kdj_core::ensure_rustls_ring();
-    let client = reqwest::Client::builder()
+    let client = crate::system_proxy::system(reqwest::Client::builder())
         // GitHub API 拒绝没有 UA 的请求（403），这不是可选项
         .user_agent(format!("KDJ/{current}"))
         .build()?;

@@ -846,6 +846,16 @@ fn open_external(app: tauri::AppHandle, url: String) -> Result<(), String> {
         .map_err(|err| err.to_string())
 }
 
+/// updater 插件自己建 HTTP client：和其它请求一样走系统代理，代理连不上时直连
+/// （`kdj_providers::system_proxy`）。查更新、下载更新包都经过这里。
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn updater(app: &tauri::AppHandle) -> tauri_plugin_updater::Result<tauri_plugin_updater::Updater> {
+    use tauri_plugin_updater::UpdaterExt;
+    app.updater_builder()
+        .configure_client(kdj_providers::system_proxy::system)
+        .build()
+}
+
 /// 桌面检查必须直接问 updater 清单，而不是只问 GitHub 最新 Release。
 /// Release 是先建空壳、各平台包后上传的；只有 updater.check() 找得到当前
 /// OS/架构/安装格式对应的签名包，按钮才应该告诉用户「可以更新」。
@@ -861,9 +871,7 @@ async fn check_desktop_update(app: tauri::AppHandle) -> Result<DesktopUpdateInfo
         return Ok(no_desktop_update(current));
     }
 
-    use tauri_plugin_updater::UpdaterExt;
-
-    let updater = app.updater().map_err(|err| err.to_string())?;
+    let updater = updater(&app).map_err(|err| err.to_string())?;
     let update = updater
         .check()
         .await
@@ -946,13 +954,12 @@ fn error_chain(err: &dyn std::error::Error) -> String {
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 #[tauri::command]
 async fn download_update(app: tauri::AppHandle) -> Result<String, String> {
-    use tauri_plugin_updater::UpdaterExt;
     if cfg!(debug_assertions) {
         return Err("开发包不能自更新".into());
     }
     let lock = app.state::<staged_update::UpdateLock>();
     let _guard = lock.0.lock().await;
-    let updater = app.updater().map_err(|err| err.to_string())?;
+    let updater = updater(&app).map_err(|err| err.to_string())?;
     let Some(update) = updater
         .check()
         .await
@@ -1001,7 +1008,6 @@ async fn download_update() -> Result<String, String> {
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 #[tauri::command]
 async fn apply_update(app: tauri::AppHandle) -> Result<(), String> {
-    use tauri_plugin_updater::UpdaterExt;
     let started = std::time::Instant::now();
     let lock = app.state::<staged_update::UpdateLock>();
     let _guard = lock.0.lock().await;
@@ -1011,7 +1017,7 @@ async fn apply_update(app: tauri::AppHandle) -> Result<(), String> {
         total: None,
         message: "正在确认当前平台的签名更新包".into(),
     });
-    let updater = app.updater().map_err(|err| fail_update(&app, err))?;
+    let updater = updater(&app).map_err(|err| fail_update(&app, err))?;
     let Some(update) = updater
         .check()
         .await

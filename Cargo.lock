@@ -3257,6 +3257,8 @@ dependencies = [
  "tokio",
  "tokio-tungstenite",
  "tokio-util",
+ "tower-layer",
+ "tower-service",
  "tracing",
  "url",
  "windows-sys 0.61.2",

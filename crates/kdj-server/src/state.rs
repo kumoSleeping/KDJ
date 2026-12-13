@@ -303,7 +303,7 @@ impl AppState {
         if let Ok(track_paths) = library.all_paths() {
             crate::cache_overview::cleanup_retired_metadata(&track_paths, &config.download_dir());
         }
-        let preview_http = reqwest::Client::builder()
+        let preview_http = kdj_providers::system_proxy::system(reqwest::Client::builder())
             .redirect(reqwest::redirect::Policy::limited(5))
             // CDN 签名参数不能作为自动 Referer 泄露给跨主机重定向目标。
             .referer(false)
@@ -312,7 +312,7 @@ impl AppState {
             .pool_idle_timeout(std::time::Duration::from_secs(90))
             .build()
             .context("构建在线媒体代理 HTTP 客户端失败")?;
-        let youtube_media_http = reqwest::Client::builder()
+        let youtube_media_http = kdj_providers::system_proxy::system(reqwest::Client::builder())
             .redirect(reqwest::redirect::Policy::custom(|attempt| {
                 if attempt.previous().len() >= 5 {
                     return attempt.error("YouTube 媒体重定向次数过多");

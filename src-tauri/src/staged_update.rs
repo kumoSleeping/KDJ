@@ -111,7 +111,12 @@ pub fn install_at_launch(app: &tauri::AppHandle) {
         return;
     }
     let update = tauri::async_runtime::block_on(async {
-        let updater = app.updater_builder().timeout(LAUNCH_CHECK_TIMEOUT).build().ok()?;
+        let updater = app
+            .updater_builder()
+            .timeout(LAUNCH_CHECK_TIMEOUT)
+            .configure_client(kdj_providers::system_proxy::system)
+            .build()
+            .ok()?;
         updater.check().await.ok().flatten()
     });
     let Some(update) = update else {

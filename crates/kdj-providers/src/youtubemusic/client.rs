@@ -131,10 +131,10 @@ pub struct YtmClient {
 
 impl YtmClient {
     pub fn new(auth: Arc<YoutubeAuth>) -> Result<Self> {
-        let http = http_timeouts(reqwest::Client::builder().user_agent(
+        let http = http_timeouts(crate::system_proxy::system(reqwest::Client::builder().user_agent(
             "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 \
                  (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-        ))
+        )))
         .build()
         .context("构建 YouTube Music HTTP 客户端失败")?;
         Ok(YtmClient {

@@ -136,7 +136,7 @@ pub struct YoutubeClient {
 
 impl YoutubeClient {
     pub fn new(auth: Arc<YoutubeAuth>) -> Result<Self> {
-        let http = http_timeouts(reqwest::Client::builder().user_agent(USER_AGENT))
+        let http = http_timeouts(crate::system_proxy::system(reqwest::Client::builder().user_agent(USER_AGENT)))
             .build()
             .context("构建 YouTube InnerTube 客户端失败")?;
         Ok(Self {

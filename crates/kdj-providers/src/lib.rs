@@ -11,6 +11,7 @@ pub mod provider;
 pub mod qqmusic;
 mod session_fs;
 pub mod soundcloud;
+pub mod system_proxy;
 pub mod tags;
 pub mod workshop_images;
 pub mod update;

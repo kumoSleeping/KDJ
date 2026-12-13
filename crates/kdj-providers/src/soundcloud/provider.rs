@@ -141,7 +141,7 @@ impl SoundCloudProvider {
         kdj_core::ensure_rustls_ring();
         // 不设全程 timeout：歌曲一直有数据就允许下多久都行。read_timeout
         // 只限制相邻两次读取的空窗，给慢速 SoundCloud CDN 留足恢复时间。
-        let http = reqwest::Client::builder()
+        let http = crate::system_proxy::system(reqwest::Client::builder())
             .user_agent(SOUNDCLOUD_USER_AGENT)
             .connect_timeout(CONNECT_TIMEOUT)
             .read_timeout(READ_TIMEOUT)

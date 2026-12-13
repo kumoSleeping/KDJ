@@ -345,7 +345,7 @@ pub async fn download_youtube_hls(
 ) -> Result<()> {
     let root = Url::parse(manifest_url).context("YouTube HLS 清单地址无效")?;
     HlsScope::YouTube.validate(&root)?;
-    let http = crate::net::http_timeouts(reqwest::Client::builder().redirect(reqwest::redirect::Policy::limited(5)))
+    let http = crate::net::http_timeouts(crate::system_proxy::system(reqwest::Client::builder().redirect(reqwest::redirect::Policy::limited(5))))
         .build()
         .context("创建 YouTube HLS 客户端失败")?;
     let source = Arc::new(ProtectedHlsSource { http, scope: HlsScope::YouTube });

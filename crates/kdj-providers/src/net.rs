@@ -4,7 +4,7 @@
 //! 1. [`host_is`]：判断"是不是本平台链接"必须比对 host，不能用子串。
 //! 2. [`media_target`] + [`expand_short_link`]：短链逐跳展开，每一跳都独立校验
 //!    域名和目标 IP；代理软件的 fake-ip 不算内网目标（真实目的地由本机代理解析），
-//!    系统代理生效的地址也交给代理连（见 [`system_proxy_for`]）。
+//!    系统代理生效的地址也交给代理连（见 [`crate::system_proxy`]）。
 //! 3. [`AtomicDownload`]：独占临时文件，再原子且不覆盖地提交。
 
 use std::net::{IpAddr, SocketAddr};
@@ -55,7 +55,7 @@ pub fn http_timeouts(builder: reqwest::ClientBuilder) -> reqwest::ClientBuilder 
 ///
 /// 每一跳都会重新解析公网地址并把结果固定到该次请求；因此这里不能复用 provider
 /// 的普通 API client。普通 client 会自动重定向并再次解析 DNS，恰好绕过媒体 URL
-/// 在请求前做的安全检查。系统代理只在它对本跳地址生效时才用，见 [`system_proxy_for`]。
+/// 在请求前做的安全检查。系统代理只在它对本跳地址生效、而且连得上时才用，见 [`crate::system_proxy`]。
 #[derive(Debug, Clone, Copy)]
 pub struct GuardedMediaPolicy {
     pub max_redirects: usize,
@@ -148,7 +148,13 @@ pub async fn guarded_media_get_with_host(
         let target = media_target(&current)
             .await
             .context("远程媒体地址被拒绝")?;
-        let proxy = system_proxy_for(&current);
+        // 本跳地址该走的系统代理。起因：Windows 上常见的“系统代理”模式不改 DNS，本机
+        // 解析到的是真实公网 IP；受控 client 绕开代理直连它，在需要代理才能访问的网络里会
+        // 在握手时被重置（`os error 10054`，SoundCloud 播放失败），而走代理的搜索一切正常。
+        // 走代理时 `resolve_to_addrs` 不再决定连到哪里，真实目的地由代理解析：与 fake-ip
+        // 一样，用户自己的代理是这台机器的信任边界；公网校验、允许的主机、HTTPS 和逐跳
+        // 重定向检查都不变。代理连不上时为 `None`，直连已校验的地址。
+        let proxy = crate::system_proxy::proxy_for(&current).await.map(String::from);
         let client = guarded_media_client(host, &target, proxy, &policy)?;
         let response = client
             .get(current.clone())
@@ -177,21 +183,6 @@ pub async fn guarded_media_get_with_host(
     unreachable!("有限重定向循环一定会返回")
 }
 
-/// 本跳地址该走的系统代理（环境变量优先，其次是系统设置，与普通 client 的读法相同）。
-///
-/// 起因：Windows 上常见的“系统代理”模式不改 DNS，本机解析到的是真实公网 IP；受控
-/// client 绕开代理直连这个 IP，在需要代理才能访问的网络里会在握手时被重置
-/// （`os error 10054`，SoundCloud 播放失败），而走代理的搜索却一切正常。
-///
-/// 走代理时 `resolve_to_addrs` 不再决定连到哪里，真实目的地由代理解析：与 fake-ip
-/// 一样，用户自己的代理是这台机器的信任边界。本机解析结果仍须先通过公网校验，
-/// 允许的主机、HTTPS 和逐跳重定向检查也都不变。每跳重新读取，代理开关随时生效。
-fn system_proxy_for(url: &Url) -> Option<String> {
-    let uri: http::Uri = url.as_str().parse().ok()?;
-    let intercept = hyper_util::client::proxy::matcher::Matcher::from_system().intercept(&uri)?;
-    Some(intercept.uri().to_string())
-}
-
 /// 已固定地址的受控 client 缓存。键是“主机 + 本跳校验通过的全部地址 + 代理 + 超时”，
 /// 只有本跳重新解析、重新校验后得到完全相同的地址集合才会复用，不走代理的连接池
 /// 因此只可能连到这组已校验地址；地址集合或代理一变就是另一个键。逐请求新建 client
@@ -213,9 +204,11 @@ fn guarded_media_client(
         .https_only(true)
         .connect_timeout(policy.connect_timeout)
         .read_timeout(policy.read_timeout);
-    // fake-ip 交给系统代理：代理配置在 build 时读取，缓存会把它冻结，所以每跳新建。
+    // fake-ip 交给系统代理（连不上时直连，由 TUN 接手），每跳新建。
     let MediaTarget::Pinned(addrs) = target else {
-        return builder.build().context("构建受控媒体客户端失败");
+        return crate::system_proxy::system(builder)
+            .build()
+            .context("构建受控媒体客户端失败");
     };
     // `lookup_addrs` 已排序去重，同一组地址换了返回顺序仍是同一个键。
     let key = (
@@ -240,9 +233,10 @@ fn guarded_media_client(
         }
     }
     // 建 client 要装载根证书，不占着锁做。没有代理生效时必须 `no_proxy`：代理会绕过
-    // `resolve_to_addrs`；有代理时由 builder 自己读系统代理（带上代理的账号密码）。
+    // `resolve_to_addrs`。有代理时交给 system_proxy（带上代理的账号密码）；缓存的
+    // client 日后遇到代理连不上会直连，仍只连这组已校验的地址。
     let builder = if key.2.is_some() {
-        builder
+        crate::system_proxy::system(builder)
     } else {
         builder.no_proxy()
     };
@@ -478,11 +472,11 @@ pub async fn expand_short_link(
         let host = current.host_str().context("分享链接缺少主机名")?;
         // reqwest 的默认 client 会自动跟随重定向，逐跳校验就会失效。每一跳都使用
         // 禁止重定向的 client，下一跳只在校验后才会发出；公网地址还会固定 DNS 结果。
-        let mut builder = http_timeouts(
+        let mut builder = http_timeouts(crate::system_proxy::system(
             reqwest::Client::builder()
                 .redirect(reqwest::redirect::Policy::none())
                 .user_agent("KDJ link resolver"),
-        );
+        ));
         if let MediaTarget::Pinned(addrs) = &target {
             builder = builder.resolve_to_addrs(host, addrs);
         }

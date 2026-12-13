@@ -779,7 +779,7 @@ impl MusicProvider for YoutubeMusicProvider {
                     // 上伪装的 Chrome UA：GVS URL/PO Token 来自当前 WebView 播放会话，
                     // 下载请求必须保持播放链路的请求身份与重定向策略。
                     kdj_core::ensure_rustls_ring();
-                    let playback_http = reqwest::Client::builder()
+                    let playback_http = crate::system_proxy::system(reqwest::Client::builder())
                         .redirect(reqwest::redirect::Policy::limited(5))
                         .build()
                         .context("创建 YouTube Music 播放流客户端失败")?;

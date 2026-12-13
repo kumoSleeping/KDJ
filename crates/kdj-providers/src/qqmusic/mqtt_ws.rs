@@ -43,7 +43,7 @@ pub struct MqttWsClient {
 /// Its proxy settings are the same defaults as the shared client's.
 fn upgrade_client() -> Result<reqwest::Client> {
     kdj_core::ensure_rustls_ring();
-    reqwest::Client::builder()
+    crate::system_proxy::system(reqwest::Client::builder())
         .http1_only()
         .connect_timeout(Duration::from_secs(15))
         .build()

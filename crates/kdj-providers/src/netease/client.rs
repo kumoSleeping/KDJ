@@ -81,7 +81,7 @@ pub struct NeteaseClient {
 impl NeteaseClient {
     pub fn new(session_dir: &Path) -> Result<Self> {
         crate::session_fs::ensure_private_dir(session_dir)?;
-        let http = crate::net::http_timeouts(reqwest::Client::builder().user_agent(UA_DEFAULT))
+        let http = crate::net::http_timeouts(crate::system_proxy::system(reqwest::Client::builder().user_agent(UA_DEFAULT)))
             .build()
             .context("构建网易云 HTTP 客户端失败")?;
         let session_path = session_dir.join("netease.json");

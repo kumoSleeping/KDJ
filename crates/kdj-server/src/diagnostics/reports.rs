@@ -162,7 +162,7 @@ enum Route {
 
 async fn client(route: Route) -> reqwest::Result<reqwest::Client> {
     kdj_core::ensure_rustls_ring();
-    let builder = reqwest::Client::builder()
+    let builder = kdj_providers::system_proxy::system(reqwest::Client::builder())
         .user_agent(concat!("KDJ/", env!("CARGO_PKG_VERSION")))
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(Duration::from_secs(10))
