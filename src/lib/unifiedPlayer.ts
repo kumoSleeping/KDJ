@@ -249,6 +249,8 @@ export interface UnifiedPlayer {
   setVolume(volume: number): Promise<UnifiedPlayerState>;
   setEq(lowDb: number, highDb: number): Promise<UnifiedPlayerState>;
   setTransportFade(enabled: boolean): Promise<UnifiedPlayerState>;
+  /** 单曲循环：当前歌放完由播放内核从头重播，不报 ended。 */
+  setRepeatTrack(enabled: boolean): Promise<UnifiedPlayerState>;
   state(): UnifiedPlayerState;
   refresh(): Promise<UnifiedPlayerState>;
   subscribe(listener: (state: UnifiedPlayerState, previous: UnifiedPlayerState) => void): () => void;
@@ -547,6 +549,10 @@ class MobileNativePlayer extends PlayerStateOwner implements UnifiedPlayer {
   }
 
   setTransportFade(): Promise<UnifiedPlayerState> {
+    return Promise.resolve(this.snapshot);
+  }
+
+  setRepeatTrack(): Promise<UnifiedPlayerState> {
     return Promise.resolve(this.snapshot);
   }
 
@@ -1607,6 +1613,10 @@ class DesktopNativePlayer extends PlayerStateOwner implements UnifiedPlayer {
     return this.command({ type: "setTransportFade", enabled });
   }
 
+  setRepeatTrack(enabled: boolean): Promise<UnifiedPlayerState> {
+    return this.command({ type: "setRepeatTrack", enabled });
+  }
+
   async refresh(): Promise<UnifiedPlayerState> {
     await this.initialize();
     const snapshot = await invoke<DesktopPlaybackSnapshotRaw>("playback_state");
@@ -2016,6 +2026,10 @@ class BrowserPreviewPlayer extends PlayerStateOwner implements UnifiedPlayer {
   }
 
   setTransportFade(): Promise<UnifiedPlayerState> {
+    return Promise.resolve(this.snapshot);
+  }
+
+  setRepeatTrack(): Promise<UnifiedPlayerState> {
     return Promise.resolve(this.snapshot);
   }
 

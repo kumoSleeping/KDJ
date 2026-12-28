@@ -412,6 +412,10 @@ pub enum PlaybackCommand {
     SetTransportFade {
         enabled: bool,
     },
+    /// Play the current song again from the top when it runs out, instead of ending.
+    SetRepeatTrack {
+        enabled: bool,
+    },
     SetEq {
         #[serde(rename = "lowDb")]
         low_db: f32,

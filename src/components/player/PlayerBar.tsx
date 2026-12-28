@@ -785,6 +785,10 @@ export function PlayerBar() {
   // (continueAfterEnded) instead of going on to the next song.
   const projectPlaying = Boolean(track && isProjectTrack(track.format));
   const djEnabled = autoAdvance && !mobileNative && !projectPlaying;
+  // 单曲循环与自动切歌互不相干：曲末由播放内核从头重播，也不提前过渡到自己。
+  const repeatTrack = mode === "one" && !projectPlaying;
+  const repeatTrackRef = useRef(repeatTrack);
+  repeatTrackRef.current = repeatTrack;
   const activeStreamTrackId = track && isStreamTrack(track) ? track.id : 0;
   const subscribeActiveStreamMeta = useCallback(
     (listener: () => void) => subscribeStreamMeta(activeStreamTrackId, listener),
@@ -969,6 +973,13 @@ export function PlayerBar() {
       setNotice(`同步播放渐变设置失败：${error instanceof Error ? error.message : String(error)}`);
     });
   }, [nativePlayer, transportFade]);
+
+  useEffect(() => {
+    if (!nativePlayer || nativePlayer.kind !== "desktop-native") return;
+    void nativePlayer.setRepeatTrack(repeatTrack).catch((error: unknown) => {
+      setNotice(`同步单曲循环失败：${error instanceof Error ? error.message : String(error)}`);
+    });
+  }, [nativePlayer, repeatTrack]);
 
   useEffect(() => {
     void playerRuntime.setFilterResonance(filterResonance).catch((error: unknown) => {
@@ -2752,7 +2763,13 @@ export function PlayerBar() {
         commitPlaying(otherStillPlaying);
         return;
       }
-      if (!autoAdvanceRef.current || (finished && isProjectTrack(finished.format))) {
+      const repeating = repeatTrackRef.current;
+      if (
+        (!autoAdvanceRef.current && !repeating) ||
+        (finished && isProjectTrack(finished.format)) ||
+        // 播放内核自己循环；循环中还报 ended，就是这首歌重播不了。
+        (repeating && nativePlayer?.kind === "desktop-native")
+      ) {
         commitPlaying(false);
         return;
       }
@@ -2777,7 +2794,7 @@ export function PlayerBar() {
       const request = { trackId: finished.id, intent };
       endedAdvanceRef.current = request;
       const stillCurrent = () =>
-        autoAdvanceRef.current &&
+        (autoAdvanceRef.current || repeatTrackRef.current) &&
         endedAdvanceRef.current === request &&
         playbackIntentRef.current === intent &&
         trackRef.current?.id === finished.id;
@@ -3204,6 +3221,7 @@ export function PlayerBar() {
     async (manual: boolean): Promise<boolean> => {
       const current = trackRef.current;
       if (!current || !playingRef.current || !djEnabled) return false;
+      if (!manual && repeatTrackRef.current) return false;
       // 自动 timeupdate 的重复触发要被吞掉；手动下一首也不能和在途挑歌
       // 叠两次，否则队列会连续消费两项。手动请求不能直接 noop：交还给 gate，
       // 等自动挑歌退出临界区后再兑现最后一次点击。
@@ -3223,18 +3241,8 @@ export function PlayerBar() {
           : preferredPredictionGuard(current);
         const next = await pickNext(current, manual, preferred, preferredGuard);
         if (!stillCurrent()) return true;
-        if (!next || (manual && next.id === current.id)) {
+        if (!next || next.id === current.id) {
           djGaveUpRef.current = current.id;
-          return true;
-        }
-        // 单曲循环的自动续播：pickNext 会把当前曲目原样交回来。以前这里当成
-        // 「挑不到候选」直接放弃，接歌开着时表现就是循环失效——曲子放完停在
-        // Ended。现在原地接一场：同一首从 cue 重新进、过渡效果照常应用；
-        // 同曲 prepare 会被 reusable_deck 幂等短路、handoff 找不到目标而失败，
-        // 那条路会自动走硬切补偿（重新 load 同一首），循环依然成立。
-        if (next.id === current.id) {
-          if (djSwitchTo(next, current)) return true;
-          playTrack(next);
           return true;
         }
         if (!djSwitchTo(next, current)) {
@@ -4881,13 +4889,15 @@ export function PlayerBar() {
         aria-pressed={autoAdvance}
         data-on={autoAdvance ? "true" : undefined}
         title={
-          mobileNative
-            ? autoAdvance
-              ? "自动切歌：开。曲目结束后继续播放；移动端使用普通切换"
-              : "自动切歌：关。曲目结束后停止"
-            : autoAdvance
-              ? `自动切歌：开。双击、下一首和曲目结束都会使用 ${djBars} 小节过渡`
-              : "自动切歌：关。显式换歌直接切换，曲目结束后停止"
+          repeatTrack
+            ? `自动切歌：${autoAdvance ? "开" : "关"}。单曲循环中，曲目结束后重播这一首`
+            : mobileNative
+              ? autoAdvance
+                ? "自动切歌：开。曲目结束后继续播放；移动端使用普通切换"
+                : "自动切歌：关。曲目结束后停止"
+              : autoAdvance
+                ? `自动切歌：开。双击、下一首和曲目结束都会使用 ${djBars} 小节过渡`
+                : "自动切歌：关。显式换歌直接切换，曲目结束后停止"
         }
         onClick={toggleAutoAdvance}
       >

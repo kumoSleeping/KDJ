@@ -8,7 +8,7 @@ export const MODE_UI: Record<PlayMode, { icon: typeof Repeat; label: string; hin
   harmonic: { icon: Waypoints, label: "调性接歌", hint: "放完自动接调性 / BPM 合拍的下一首" },
   order: { icon: Repeat, label: "顺序播放", hint: "按列表顺序放，到头绕回第一首" },
   shuffle: { icon: Shuffle, label: "随机播放", hint: "在范围内随机挑，优先没放过的" },
-  one: { icon: Repeat1, label: "单曲循环", hint: "一直放这一首；手动按下一首仍会换歌" },
+  one: { icon: Repeat1, label: "单曲循环", hint: "一直放这一首，自动切歌关着也循环；手动按下一首仍会换歌" },
 };
 
 /** One entry for next-track policy; mode and scope retain their existing shared stores. */

@@ -1436,6 +1436,9 @@ struct Actor {
     player: Option<Box<dyn PlaybackOutput>>,
     output_allowed: bool,
     last_playback_intent_sequence: u64,
+    /// 单曲循环。由这里在曲末重播，不经过前端的自动切歌：调过 TEMPO 的 Deck（manual_mode）
+    /// 根本不发 Ended，WebView 在后台时也未必来得及回应。
+    repeat_track: bool,
     decks: [Option<DeckRuntime>; 2],
     pending: [Option<PendingStream>; 2],
     revisions: [u64; 2],
@@ -1507,6 +1510,7 @@ impl Actor {
             player: None,
             output_allowed: true,
             last_playback_intent_sequence: 0,
+            repeat_track: false,
             decks: [None, None],
             pending: [None, None],
             revisions: [0, 0],
@@ -2073,6 +2077,10 @@ impl Actor {
             ),
             PlaybackCommand::SetVolume { volume } => self.set_volume(volume),
             PlaybackCommand::SetTransportFade { enabled } => self.set_transport_fade(enabled),
+            PlaybackCommand::SetRepeatTrack { enabled } => {
+                self.repeat_track = enabled;
+                Ok(())
+            }
             PlaybackCommand::SetEq { low_db, high_db } => self.set_eq(low_db, high_db),
             PlaybackCommand::Dispose => {
                 self.dispose();
@@ -5424,9 +5432,19 @@ impl Actor {
         if self.manual_mode {
             for (index, should_rewind) in rewind_ended.into_iter().enumerate() {
                 if should_rewind {
+                    // A song that produced no sound would otherwise restart for ever.
+                    let repeat = self.repeat_track
+                        && index == self.front as usize
+                        && self.state.decks[index].current_time > 0.0;
                     // Rebuild at 0 while paused so the waveform can scroll home and Play starts
                     // from the top. Auto-DJ (non-manual) still uses the Ended → next-track path.
-                    let _ = self.seek_deck(index as u8, 0.0);
+                    let rewound = self.seek_deck(index as u8, 0.0);
+                    if repeat && rewound.is_ok() {
+                        // Asked for only after the seek: a playing Deck's seek starts late by the
+                        // time its old sound keeps running, and here there is none left.
+                        self.manual_desired_playing[index] = true;
+                        self.state.decks[index].desired_playing = true;
+                    }
                 }
             }
             self.state.desired_playing = self.manual_desired_playing.into_iter().any(|value| value);
@@ -5494,6 +5512,7 @@ impl Actor {
             };
         }
         self.state.is_playing = audio.playing;
+        let mut repeat = false;
         if let Some(runtime) = &self.decks[self.front as usize] {
             // 连续接歌：第二场已承诺（deferred）时 state 已指向新曲目，front 仍是
             // 第一场混音的进场 Deck。它的时钟/时长/Ended 都不属于当前曲目——
@@ -5519,8 +5538,12 @@ impl Actor {
                 && runtime.source.drained()
                 && self.state.desired_playing
             {
-                self.state.phase = PlaybackPhase::Ended;
-                self.state.desired_playing = false;
+                // A song that produced no sound would otherwise restart for ever.
+                repeat = self.repeat_track && self.state.current_time > 0.0;
+                if !repeat {
+                    self.state.phase = PlaybackPhase::Ended;
+                    self.state.desired_playing = false;
+                }
             } else if !self.state.transitioning && self.state.phase != PlaybackPhase::Ended {
                 // Ended 是终态：ACTOR_TICK(10ms) 比 STATE_INTERVAL(100ms) 密，
                 // 若下一拍就盖回 Paused，Ended 快照会被发布节流吞掉，
@@ -5532,6 +5555,10 @@ impl Actor {
                     PlaybackPhase::Paused
                 };
             }
+        }
+        if repeat && self.seek(0.0).is_err() {
+            self.state.phase = PlaybackPhase::Ended;
+            self.state.desired_playing = false;
         }
     }
 
@@ -9859,6 +9886,50 @@ mod tests {
             actor.state.decks[DeckId::A as usize].current_time > 170.0,
             "自动接歌路径必须停在曲末，才能走 Ended → 下一首"
         );
+    }
+
+    #[test]
+    fn repeat_track_restarts_the_song_instead_of_ending() {
+        for manual in [false, true] {
+            for played in [179, 0] {
+                let knobs = Arc::new(FakeKnobs::default());
+                let mut actor = test_actor(&knobs);
+                actor.open_output().expect("打开测试输出");
+                actor
+                    .apply_command(1, PlaybackCommand::SetRepeatTrack { enabled: true })
+                    .expect("打开单曲循环");
+                actor.decks[DeckId::A as usize] = Some(drained_runtime(1, 0.0));
+                actor.front = DeckId::A;
+                actor.manual_mode = manual;
+                actor.manual_desired_playing = [manual, false];
+                actor.state.track_id = Some(1);
+                actor.state.desired_playing = true;
+                actor.state.phase = PlaybackPhase::Playing;
+                actor.state.decks[DeckId::A as usize].track_id = Some(1);
+                {
+                    let mut snapshot = knobs.snapshot.lock().unwrap();
+                    snapshot.deck_source_ids[0] = 101;
+                    snapshot.deck_frames[0] = 48_000 * played;
+                }
+
+                // The second tick comes before the new stream is ready and must not undo it.
+                actor.refresh_from_audio();
+                actor.refresh_from_audio();
+
+                let restarted = actor
+                    .pending
+                    .iter()
+                    .flatten()
+                    .any(|pending| pending.request.track_id == 1 && pending.request.position == 0.0);
+                if played == 0 {
+                    assert!(!actor.state.desired_playing, "没出过声的歌不能无限重来");
+                } else {
+                    assert!(restarted, "曲末应从头重建流 (manual={manual})");
+                    assert!(actor.state.desired_playing, "重播要接着放 (manual={manual})");
+                    assert_ne!(actor.state.phase, PlaybackPhase::Ended);
+                }
+            }
+        }
     }
 
     #[test]
